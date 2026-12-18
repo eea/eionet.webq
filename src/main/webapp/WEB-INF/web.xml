@@ -100,7 +100,16 @@
     <!-- HTTP Session timeout in minutes -->
     <session-config>
         <session-timeout>540</session-timeout>
+        <!-- HttpOnly here; the Secure flag is set by SessionCookieConfigListener (on by default, can be disabled for local
+             development over plain http with -Dsession.cookie.secure=false) -->
+        <cookie-config>
+            <http-only>true</http-only>
+        </cookie-config>
     </session-config>
+
+    <listener>
+        <listener-class>eionet.webq.web.SessionCookieConfigListener</listener-class>
+    </listener>
 
     <mime-mapping>
         <extension>ico</extension>

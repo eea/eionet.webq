@@ -35,9 +35,28 @@
         <security:logout logout-success-url="/logout"/>
         <security:custom-filter ref="requestSingleLogoutFilter" before="LOGOUT_FILTER"/>
         <security:custom-filter ref="singleLogoutFilter" before="CAS_FILTER"/>
+        <!-- Response headers. Spring Security's defaults (X-Frame-Options, Cache-Control, HSTS on https...) stay on; nosniff is
+             declared explicitly and Content-Security-Policy is added below. -->
+        <security:headers>
+            <security:content-type-options/>
+            <security:header ref="contentSecurityPolicyHeaderWriter"/>
+        </security:headers>
         <!-- TODO: FIX CSRF -->
         <security:csrf disabled="true" />
     </security:http>
+
+    <!--
+        Content-Security-Policy for the application pages. Restricts where scripts, frames, plugins and <base> can come from,
+        so injected markup cannot load attacker controlled scripts. 'unsafe-inline'/'unsafe-eval' are still needed by the
+        current pages (inline scripts/handlers, AngularJS 1.x), removing them requires refactoring the JSPs.
+        Sent as Content-Security-Policy-Report-Only while csp.report.only=true (default), enforced when it is false.
+        Proxied content (restProxy...) gets its own, much stricter policy, see WebQProxyDelegation.
+    -->
+    <bean id="contentSecurityPolicyHeaderWriter"
+          class="org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter">
+        <constructor-arg value="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"/>
+        <property name="reportOnly" value="${csp.report.only:true}"/>
+    </bean>
 
     <bean id="serviceProperties"
           class="org.springframework.security.cas.ServiceProperties">

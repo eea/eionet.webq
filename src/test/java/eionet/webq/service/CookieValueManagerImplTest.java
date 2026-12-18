@@ -62,5 +62,17 @@ public class CookieValueManagerImplTest {
         assertThat(userIdCookie.getName(), is(equalTo(CookieValueManager.COOKIE_NAME_USER_ID)));
         assertThat(userIdCookie.getValue(), is(equalTo(userId)));
     }
+
+    @Test
+    public void testUserIdCookieIsHttpOnlyAndSecure() {
+        this.cookieValueManager.setUserId(response, "1234567890");
+
+        ArgumentCaptor<Cookie> userIdCookieCaptor = ArgumentCaptor.forClass(Cookie.class);
+        verify(this.response).addCookie(userIdCookieCaptor.capture());
+
+        Cookie userIdCookie = userIdCookieCaptor.getValue();
+        assertThat(userIdCookie.isHttpOnly(), is(true));
+        assertThat(userIdCookie.getSecure(), is(true));
+    }
     
 }
