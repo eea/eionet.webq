@@ -33,6 +33,22 @@
         <url-pattern>/RpcRouter</url-pattern>
     </servlet-mapping>
 
+    <!-- Must stay the first filter: the CSRF check in the Spring Security chain reads request parameters, and the
+         request encoding has to be set before anything reads them. -->
+    <filter>
+        <filter-name>characterEncodingFilter</filter-name>
+        <filter-class>org.springframework.web.filter.CharacterEncodingFilter</filter-class>
+        <init-param>
+            <param-name>encoding</param-name>
+            <param-value>UTF-8</param-value>
+        </init-param>
+    </filter>
+
+    <filter-mapping>
+        <filter-name>characterEncodingFilter</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+
     <filter>
         <filter-name>GzipCompressionFilter</filter-name>
         <filter-class>eionet.webq.web.filter.GzipCompressionFilter</filter-class>
@@ -41,6 +57,23 @@
     <filter-mapping>
         <filter-name>GzipCompressionFilter</filter-name>
         <url-pattern>/*</url-pattern>
+    </filter-mapping>
+
+    <!-- The upload forms of the projects and merge modules pages send the CSRF token inside the multipart body. It has
+         to be parsed before Spring Security checks the token, so this filter must stay above springSecurityFilterChain.
+         Only mapped to the CSRF protected paths that have upload forms (see CsrfProtectionMatcher). -->
+    <filter>
+        <filter-name>multipartFilter</filter-name>
+        <filter-class>org.springframework.web.multipart.support.MultipartFilter</filter-class>
+        <init-param>
+            <param-name>multipartResolverBeanName</param-name>
+            <param-value>multipartResolver</param-value>
+        </init-param>
+    </filter>
+    <filter-mapping>
+        <filter-name>multipartFilter</filter-name>
+        <url-pattern>/projects/*</url-pattern>
+        <url-pattern>/merge/*</url-pattern>
     </filter-mapping>
 
     <!-- Spring security-->
@@ -56,20 +89,6 @@
     <error-page>
         <location>/general/errors</location>
     </error-page>
-
-    <filter>
-        <filter-name>characterEncodingFilter</filter-name>
-        <filter-class>org.springframework.web.filter.CharacterEncodingFilter</filter-class>
-        <init-param>
-            <param-name>encoding</param-name>
-            <param-value>UTF-8</param-value>
-        </init-param>
-    </filter>
-
-    <filter-mapping>
-        <filter-name>characterEncodingFilter</filter-name>
-        <url-pattern>/*</url-pattern>
-    </filter-mapping>
 
     <listener>
         <listener-class>org.jasig.cas.client.session.SingleSignOutHttpSessionListener</listener-class>

@@ -123,7 +123,7 @@ public class KnownHostsController {
      * @param model model
      * @return view name
      */
-    @RequestMapping("/remove/{id}")
+    @RequestMapping(value = "/remove/{id}", method = RequestMethod.POST)
     public String remove(@PathVariable int id, Model model) {
         model.addAttribute("message", HOST_REMOVED_MESSAGE);
         knownHostsService.remove(id);

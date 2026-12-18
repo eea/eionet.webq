@@ -23,10 +23,6 @@
     <mvc:resources mapping="/css/**" location="/css/" cache-period="86400" />
     <mvc:resources mapping="/images/**" location="/images/" cache-period="86400" />
 
-    <!-- Only needed because we require fileupload in the org.springframework.samples.mvc.fileupload package -->
-    <bean id="multipartResolver" class="org.springframework.web.multipart.commons.CommonsMultipartResolver">
-        <!--allow 30 megabytes-->
-        <property name="maxUploadSize" value="31457280"/>
-    </bean>
+    <!-- The multipartResolver bean lives in application-context.xml (root context), the multipartFilter in web.xml needs it too. -->
 
 </beans>

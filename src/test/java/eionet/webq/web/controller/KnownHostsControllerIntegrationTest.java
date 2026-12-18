@@ -109,7 +109,7 @@ public class KnownHostsControllerIntegrationTest extends AbstractContextControll
         KnownHost host = saveKnownHost();
         assertThat(knownHostsService.findAll().size(), equalTo(1));
 
-        request(get("/known_hosts/remove/" + host.getId()))
+        request(post("/known_hosts/remove/" + host.getId()))
                 .andExpect(model().attribute("message", HOST_REMOVED_MESSAGE));
 
         assertThat(knownHostsService.findAll().size(), equalTo(0));

@@ -1,4 +1,5 @@
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="sec" uri="http://www.springframework.org/security/tags" %>
 <%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions"%>
 
 <script type="text/javascript" src="<c:url value="/js/jquery-1.10.2.min.js"/>"></script>
@@ -29,7 +30,11 @@
                     <input class="edit-button" type="button" value="Edit" href="${contextPath}/users/existing?userName=${fn:escapeXml(user.username)}">
                 </td>
                 <td>
-                    <input class="delete-button" type="button" value="Delete" href="${contextPath}/users/delete?userName=${fn:escapeXml(user.username)}">
+                    <form class="delete-form" method="post" action="${contextPath}/users/delete">
+                        <sec:csrfInput/>
+                        <input type="hidden" name="userName" value="${fn:escapeXml(user.username)}">
+                        <input class="delete-button" type="submit" value="Delete">
+                    </form>
                 </td>
             </tr>
     </c:forEach>
@@ -39,10 +44,8 @@
         $('#add-role, .edit-button').click(function(){
             window.location.assign($(this).attr("href"));
         });
-        $('.delete-button').click(function(){
-            if (confirm("Are you sure you want to delete the user ?") == true) {
-                window.location.assign($(this).attr("href"));
-            }
+        $('.delete-form').submit(function(){
+            return confirm("Are you sure you want to delete the user ?");
         });
     })();
 </script>

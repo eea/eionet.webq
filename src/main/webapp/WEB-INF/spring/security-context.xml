@@ -35,8 +35,16 @@
         <security:logout logout-success-url="/logout"/>
         <security:custom-filter ref="requestSingleLogoutFilter" before="LOGOUT_FILTER"/>
         <security:custom-filter ref="singleLogoutFilter" before="CAS_FILTER"/>
-        <!-- TODO: FIX CSRF -->
-        <security:csrf disabled="true" />
+        <!-- Response headers. Spring Security's defaults (X-Frame-Options, Cache-Control, HSTS on https...) stay on; nosniff is
+             declared explicitly and Content-Security-Policy is added below. -->
+        <security:headers>
+            <security:content-type-options/>
+            <security:header ref="contentSecurityPolicyHeaderWriter"/>
+        </security:headers>
+        <!-- A CSRF token is required for state changing requests to the role protected parts above (users, known hosts,
+             projects, merge modules, webform test runs). The public endpoints are left out on purpose, their callers
+             (webforms, CDR, XML-RPC clients, CAS single logout) cannot send a token. See CsrfProtectionMatcher. -->
+        <security:csrf request-matcher-ref="csrfProtectionMatcher"/>
     </security:http>
 
     <bean id="serviceProperties"
