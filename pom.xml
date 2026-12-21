@@ -24,8 +24,6 @@
         <hibernate.version>5.6.15.Final</hibernate.version>
         <maven.resources.overwrite>true</maven.resources.overwrite>
         <maven.build.timestamp.format>yyyy-MM-dd'T'HHmm</maven.build.timestamp.format>
-        <!-- JaCoCo's prepare-agent fills this in; empty so that @{argLine} also works with -Djacoco.skip=true -->
-        <argLine></argLine>
     </properties>
 
     <repositories>
@@ -416,12 +414,6 @@
                     <release>${jdk.version}</release>
                 </configuration>
             </plugin>
-            <!-- Pinned: Maven 3.8 and older default to war plugin 2.2, which fails on JDK 16+ -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-war-plugin</artifactId>
-                <version>3.4.0</version>
-            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-pmd-plugin</artifactId>
@@ -460,8 +452,6 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.6</version>
                 <configuration>
-                    <!-- Mockito 1.9.5 (cglib) needs these packages opened on Java 17 -->
-                    <argLine>@{argLine} --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED</argLine>
                     <reportFormat>xml</reportFormat>
                     <systemPropertyVariables>
                         <db.url>jdbc:h2:mem:xmlStorage;DB_CLOSE_DELAY=-1;MODE=MySQL;NON_KEYWORDS=AUTHORIZATION</db.url>
