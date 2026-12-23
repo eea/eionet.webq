@@ -28,7 +28,12 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import java.util.Arrays;
+
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  */
@@ -74,5 +79,30 @@ public class KnownHostsServiceImplTest {
         service.remove(1);
 
         verify(knownHosts).remove(1);
+    }
+
+    @Test
+    public void getKnownHost_matchesUriBelowHostUrl() throws Exception {
+        KnownHost host = knownHost("https://cdr.eionet.europa.eu");
+        when(knownHosts.findAll()).thenReturn(Arrays.asList(host));
+
+        assertSame(host, service.getKnownHost("https://cdr.eionet.europa.eu/some/envelope/file.xml"));
+    }
+
+    @Test
+    public void getKnownHost_doesNotMatchHostsThatOnlyShareTheStringPrefix() throws Exception {
+        when(knownHosts.findAll()).thenReturn(Arrays.asList(knownHost("https://cdr.eionet.europa.eu")));
+
+        // would have matched with a plain String.startsWith(), sending the stored credentials to evil.com
+        assertNull(service.getKnownHost("https://cdr.eionet.europa.eu@evil.com/x"));
+        assertNull(service.getKnownHost("https://cdr.eionet.europa.eu.evil.com/x"));
+        assertNull(service.getKnownHost("https://cdr.eionet.europa.eu:8443/x"));
+        assertNull(service.getKnownHost("http://cdr.eionet.europa.eu/x"));
+    }
+
+    private KnownHost knownHost(String url) {
+        KnownHost host = new KnownHost();
+        host.setHostURL(url);
+        return host;
     }
 }

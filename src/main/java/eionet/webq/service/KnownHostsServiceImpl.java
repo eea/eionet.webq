@@ -68,7 +68,9 @@ public class KnownHostsServiceImpl implements KnownHostsService {
         KnownHost knownHost = null;
         Collection<KnownHost> hosts = findAll();
         for (KnownHost host : hosts) {
-            if (uri.startsWith(host.getHostURL())) {
+            // Compare parsed URI components. A plain string prefix check would also match e.g.
+            // "https://known.host@evil.com/" or "https://known.host.evil.com/" and leak the stored credentials to them.
+            if (UriMatcher.isUnder(uri, host.getHostURL())) {
                 knownHost = host;
                 break;
             }

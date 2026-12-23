@@ -27,7 +27,11 @@ import eionet.webq.dto.KnownHostAuthenticationMethod;
 import eionet.webq.service.CDREnvelopeService;
 import eionet.webq.service.FileNotAvailableException;
 import eionet.webq.service.KnownHostsService;
+import eionet.webq.service.UriMatcher;
 import eionet.webq.web.controller.util.ProxyDelegationHelper;
+import eionet.webq.web.controller.util.ProxyForbiddenException;
+import eionet.webq.web.controller.util.ProxyUpstreamException;
+import eionet.webq.web.controller.util.ProxyUriValidator;
 import eionet.webq.web.controller.util.UserFileHelper;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.net.util.Base64;
@@ -38,7 +42,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -62,10 +68,19 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
  * Base controller for WebQ proxy delegations.
+ * <p>
+ * Security notes. These endpoints fetch remote content on behalf of the browser, so they are guarded as follows:
+ * <ul>
+ * <li>every target URI must pass {@link ProxyUriValidator} (strict allow-list) before anything is requested;</li>
+ * <li>redirects are never followed blindly: each hop is validated again and credentials are never sent to a redirect target;</li>
+ * <li>proxied bodies are always returned as {@code text/plain} with {@code X-Content-Type-Options: nosniff} and a
+ * {@code Content-Security-Policy} that forbids script execution, so remote content can never be rendered as a page.</li>
+ * </ul>
  *
  * @author enver
  */
@@ -76,6 +91,14 @@ public class WebQProxyDelegation {
      * Logger for this class.
      */
     private static final Logger LOGGER = Logger.getLogger(WebQProxyDelegation.class);
+    /**
+     * Maximum number of (validated) redirects followed when proxying a GET request.
+     */
+    private static final int MAX_REDIRECTS = 5;
+    /**
+     * CSP for proxied content: nothing may load, nothing may execute, even if the response is opened as a document.
+     */
+    private static final String PROXY_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
     /**
      * Helper web layer service to match request parameters and UserFle object in database.
      */
@@ -92,6 +115,11 @@ public class WebQProxyDelegation {
     @Autowired
     JsonXMLBidirectionalConverter jsonXMLConverter;
     /**
+     * Allow-list for URIs that can be queried through the proxy.
+     */
+    @Autowired
+    ProxyUriValidator proxyUriValidator;
+    /**
      * Cdr envelope service.
      */
     @Autowired
@@ -103,7 +131,7 @@ public class WebQProxyDelegation {
 
     @Value("${cas.service}")
     String webqUrl;
-    
+
     /**
      * This method delegates GET request to remote host. See:
      * http://stackoverflow.com/questions/14595245/rest-service-pass-through-via-spring This method also works when a method is not
@@ -116,18 +144,19 @@ public class WebQProxyDelegation {
      * @throws UnsupportedEncodingException unable to convert the remote file to UTF-8
      * @throws URISyntaxException           wrong uri of remote file
      * @throws FileNotAvailableException    the remote file is not available
+     * @throws ProxyForbiddenException      the uri is not on the proxy allow-list
      */
-    @RequestMapping(value = "/restProxy", method = RequestMethod.GET, produces = "text/html;charset=utf-8")
-    @ResponseBody
-    public String restProxyGet(@RequestParam("uri") String uri, @RequestParam(required = false) Integer fileId,
+    @RequestMapping(value = "/restProxy", method = RequestMethod.GET)
+    public ResponseEntity<String> restProxyGet(@RequestParam("uri") String uri, @RequestParam(required = false) Integer fileId,
             HttpServletRequest request)
             throws UnsupportedEncodingException, URISyntaxException, FileNotAvailableException {
 
         if (fileId != null && fileId > 0) {
             return restProxyGetWithAuth(uri, fileId, request);
         }
-        LOGGER.info("/restProxy [GET] uri=" + uri);
-        return restTemplate.getForObject(new URI(uri), String.class);
+        URI target = proxyUriValidator.validate(uri, null);
+        LOGGER.info("/restProxy [GET] uri=" + forLog(uri));
+        return safeResponse(fetch(target, null, null, String.class));
     } // end of method restProxyGet
 
     /**
@@ -140,17 +169,18 @@ public class WebQProxyDelegation {
      * @return result request results received from uri
      * @throws URISyntaxException        wrong uri of remote file
      * @throws FileNotAvailableException the remote file is not available
+     * @throws ProxyForbiddenException   the uri is not on the proxy allow-list
      */
-    @RequestMapping(value = "/restProxy", method = RequestMethod.POST, produces = "text/html;charset=utf-8")
-    @ResponseBody
-    public String restProxyPost(@RequestParam("uri") String uri, @RequestBody String body,
+    @RequestMapping(value = "/restProxy", method = RequestMethod.POST)
+    public ResponseEntity<String> restProxyPost(@RequestParam("uri") String uri, @RequestBody String body,
             @RequestParam(required = false) Integer fileId, HttpServletRequest request)
             throws URISyntaxException, FileNotAvailableException {
         if (fileId != null && fileId > 0) {
             return restProxyPostWithAuth(uri, body, fileId, request);
         }
-        LOGGER.info("/restProxy [POST] uri=" + uri);
-        return restTemplate.postForObject(new URI(uri), body, String.class);
+        URI target = proxyUriValidator.validate(uri, null);
+        LOGGER.info("/restProxy [POST] uri=" + forLog(uri));
+        return safeResponse(restTemplate.postForEntity(target, body, String.class));
     } // end of method restProxyPost
 
     /**
@@ -164,46 +194,50 @@ public class WebQProxyDelegation {
      * @throws URISyntaxException           wrong uri of remote file
      * @throws FileNotAvailableException    the remote file is not available
      * @throws UnsupportedEncodingException unable to convert the remote file to UTF-8
+     * @throws ProxyForbiddenException      the uri is not on the proxy allow-list
      */
-    @RequestMapping(value = "/restProxyWithAuth", method = RequestMethod.GET, produces = "text/html;charset=utf-8")
-    @ResponseBody
-    public String restProxyGetWithAuth(@RequestParam("uri") String uri, @RequestParam int fileId,
+    @RequestMapping(value = "/restProxyWithAuth", method = RequestMethod.GET)
+    public ResponseEntity<String> restProxyGetWithAuth(@RequestParam("uri") String uri, @RequestParam int fileId,
             HttpServletRequest request) throws URISyntaxException, FileNotAvailableException, UnsupportedEncodingException {
+        return safeResponse(getWithAuth(uri, fileId, request));
+    }
+
+    /**
+     * Does the actual work of {@link #restProxyGetWithAuth(String, int, HttpServletRequest)}, returning the raw upstream response.
+     */
+    private ResponseEntity<String> getWithAuth(String uri, int fileId, HttpServletRequest request)
+            throws URISyntaxException, FileNotAvailableException, UnsupportedEncodingException {
 
         UserFile file = userFileHelper.getUserFile(fileId, request);
+        URI target = proxyUriValidator.validate(uri, file);
+        HttpHeaders credentials = null;
 
         if (file != null && ProxyDelegationHelper.isCompanyIdParameterValidForBdrEnvelope(uri, file.getEnvelope())) {
-            if (StringUtils.startsWith(uri, file.getEnvelope())) {
-                return new String(envelopeService.fetchFileFromCdr(file, uri).getBody(), "UTF-8");
+            if (UriMatcher.isUnder(uri, file.getEnvelope())) {
+                ResponseEntity<byte[]> cdrResponse = envelopeService.fetchFileFromCdr(file, uri);
+                return new ResponseEntity<String>(new String(cdrResponse.getBody(), "UTF-8"), cdrResponse.getHeaders(),
+                        cdrResponse.getStatusCode());
             } else if (file.isAuthorized()) {
                 // check if we have known host in db
                 KnownHost knownHost = knownHostsService.getKnownHost(uri);
                 if (knownHost != null) {
                     if (knownHost.getAuthenticationMethod() == KnownHostAuthenticationMethod.REQUEST_PARAMETER) {
                         // add ticket parameter to request URI if needed
-                        LOGGER.info("Add ticket parameter from known hosts to URL: " + uri);
-                        uri += (uri.contains("?")) ? "&" : "?";
-                        uri += knownHost.getKey() + "=" + knownHost.getTicket();
+                        LOGGER.info("Add ticket parameter from known hosts to URL: " + forLog(uri));
+                        String uriWithTicket = uri + ((uri.contains("?")) ? "&" : "?")
+                                + knownHost.getKey() + "=" + knownHost.getTicket();
+                        target = proxyUriValidator.validate(uriWithTicket, file);
                     } else if (knownHost.getAuthenticationMethod() == KnownHostAuthenticationMethod.BASIC) {
                         // Add basic authorisation if needed
-                        HttpHeaders authorization = getHttpHeaderWithBasicAuthentication(knownHost);
-                        LOGGER.info("Add basic auth from known hosts to URL: " + uri);
-                        String response = (restTemplate
-                                .exchange(new URI(uri), HttpMethod.GET, new HttpEntity<Object>(authorization), String.class))
-                                .getBody();
-                        return response;
+                        credentials = getHttpHeaderWithBasicAuthentication(knownHost);
+                        LOGGER.info("Add basic auth from known hosts to URL: " + forLog(uri));
                     }
                 }
             }
         }
 
-        LOGGER.info("/restProxy [GET] uri=" + uri);
-        if (new URI(uri).isAbsolute()) {
-            return restTemplate.getForObject(uri, String.class);
-        } else {
-            // todo fix for local /download/file_id=
-            return restTemplate.getForObject(new URI(uri), String.class);
-        }
+        LOGGER.info("/restProxy [GET] uri=" + forLog(uri));
+        return fetch(target, credentials, file, String.class);
     }
 
     /**
@@ -216,38 +250,40 @@ public class WebQProxyDelegation {
      * @return result request results received from uri
      * @throws URISyntaxException        wrong uri of remote file
      * @throws FileNotAvailableException the remote file is not available
+     * @throws ProxyForbiddenException   the uri is not on the proxy allow-list
      */
-    @RequestMapping(value = "/restProxyWithAuth", method = RequestMethod.POST, produces = "text/html;charset=utf-8")
-    @ResponseBody
-    public String restProxyPostWithAuth(@RequestParam("uri") String uri, @RequestBody String body,
+    @RequestMapping(value = "/restProxyWithAuth", method = RequestMethod.POST)
+    public ResponseEntity<String> restProxyPostWithAuth(@RequestParam("uri") String uri, @RequestBody String body,
             @RequestParam int fileId, HttpServletRequest request) throws URISyntaxException, FileNotAvailableException {
 
         UserFile file = userFileHelper.getUserFile(fileId, request);
+        URI target = proxyUriValidator.validate(uri, file);
 
         if (file != null && ProxyDelegationHelper.isCompanyIdParameterValidForBdrEnvelope(uri, file.getEnvelope())) {
-            if (StringUtils.startsWith(uri, file.getEnvelope())) {
-                return envelopeService.submitRequest(file, uri, body);
+            if (UriMatcher.isUnder(uri, file.getEnvelope())) {
+                return safeResponse(envelopeService.submitRequest(file, uri, body));
             } else if (file.isAuthorized()) {
                 // check if we have known host in db
                 KnownHost knownHost = knownHostsService.getKnownHost(uri);
                 if (knownHost != null) {
                     if (knownHost.getAuthenticationMethod() == KnownHostAuthenticationMethod.REQUEST_PARAMETER) {
                         // add ticket parameter to request URI if needed
-                        LOGGER.info("Add ticket parameter from known hosts to URL: " + uri);
-                        uri += (uri.contains("?")) ? "&" : "?";
-                        uri += knownHost.getKey() + "=" + knownHost.getTicket();
+                        LOGGER.info("Add ticket parameter from known hosts to URL: " + forLog(uri));
+                        String uriWithTicket = uri + ((uri.contains("?")) ? "&" : "?")
+                                + knownHost.getKey() + "=" + knownHost.getTicket();
+                        target = proxyUriValidator.validate(uriWithTicket, file);
                     } else if (knownHost.getAuthenticationMethod() == KnownHostAuthenticationMethod.BASIC) {
                         // Add basic authorisation if needed
                         HttpHeaders authorization = getHttpHeaderWithBasicAuthentication(knownHost);
-                        LOGGER.info("Add basic auth from known hosts to URL: " + uri);
+                        LOGGER.info("Add basic auth from known hosts to URL: " + forLog(uri));
                         HttpEntity<String> httpEntity = new HttpEntity<String>(body, authorization);
-                        return new RestTemplate().postForObject(new URI(uri), httpEntity, String.class);
+                        return safeResponse(restTemplate.postForEntity(target, httpEntity, String.class));
                     }
                 }
             }
         }
-        LOGGER.info("/restProxy [POST] uri=" + uri);
-        return restTemplate.postForObject(new URI(uri), body, String.class);
+        LOGGER.info("/restProxy [POST] uri=" + forLog(uri));
+        return safeResponse(restTemplate.postForEntity(target, body, String.class));
     }
 
     /**
@@ -257,16 +293,17 @@ public class WebQProxyDelegation {
      * @param fileId           UserFile id stored in session
      * @param multipartRequest file part in multipart request
      * @return response from remote host
-     * @throws URISyntaxException provide URI is incorrect
-     * @throws IOException        could not read file from request
+     * @throws URISyntaxException      provide URI is incorrect
+     * @throws IOException             could not read file from request
+     * @throws ProxyForbiddenException the uri is not on the proxy allow-list
      */
-    @RequestMapping(value = "/restProxyFileUpload", method = RequestMethod.POST, produces = "text/html;charset=utf-8")
-    @ResponseBody
-    public String restProxyFileUpload(@RequestParam("uri") String uri,
+    @RequestMapping(value = "/restProxyFileUpload", method = RequestMethod.POST)
+    public ResponseEntity<String> restProxyFileUpload(@RequestParam("uri") String uri,
             @RequestParam int fileId, MultipartHttpServletRequest multipartRequest)
             throws URISyntaxException, IOException {
 
         UserFile file = userFileHelper.getUserFile(fileId, multipartRequest);
+        URI target = proxyUriValidator.validate(uri, file);
 
         if (!multipartRequest.getFileNames().hasNext()) {
             throw new IllegalArgumentException("File not found in multipart request.");
@@ -277,7 +314,7 @@ public class WebQProxyDelegation {
         MultipartFile multipartFile = multipartRequest.getFile(fileName);
 
         HttpHeaders authorization = new HttpHeaders();
-        if (file != null && StringUtils.startsWith(uri, file.getEnvelope())) {
+        if (file != null && UriMatcher.isUnder(uri, file.getEnvelope())) {
             authorization = envelopeService.getAuthorizationHeader(file);
         }
 
@@ -300,8 +337,8 @@ public class WebQProxyDelegation {
         HttpEntity<MultiValueMap<String, Object>> requestEntity = new HttpEntity<MultiValueMap<String, Object>>
                 (request, authorization);
 
-        LOGGER.info("/restProxyFileUpload [POST] uri=" + uri);
-        return restTemplate.postForObject(uri, requestEntity, String.class);
+        LOGGER.info("/restProxyFileUpload [POST] uri=" + forLog(uri));
+        return safeResponse(restTemplate.postForEntity(target, requestEntity, String.class));
     }
 
     /**
@@ -314,6 +351,7 @@ public class WebQProxyDelegation {
      *                         should have the following format {"files": ["file_id_1", "file_id_2"]}
      * @param request          standard HttpServletRequest
      * @return response from remote host
+     * @throws ProxyForbiddenException the uri is not on the proxy allow-list
      */
     @PostMapping(value = "/restProxyDeleteFileUpload",
             consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -331,13 +369,15 @@ public class WebQProxyDelegation {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         UserFile file = userFileHelper.getUserFile(fileId, request);
-        if (file != null && StringUtils.startsWith(uri, file.getEnvelope())) {
+        URI target = proxyUriValidator.validate(uri, file);
+        if (file != null && UriMatcher.isUnder(uri, file.getEnvelope())) {
             headers.addAll(envelopeService.getAuthorizationHeader(file));
         }
 
         HttpEntity<Map<String, List<String>>> requestEntity = new HttpEntity<>(jsonBody, headers);
-        LOGGER.info("/restProxyDeleteFileUpload [POST] uri=" + uri + ", files=" + files);
-        return restTemplate.postForObject(uri, requestEntity, String.class);
+        LOGGER.info("/restProxyDeleteFileUpload [POST] uri=" + forLog(uri) + ", files=" + forLog(String.valueOf(files)));
+        // JSON is served with an explicit JSON content type (see "produces"); nosniff is added by the security headers filter.
+        return restTemplate.postForObject(target, requestEntity, String.class);
     }
 
     /**
@@ -356,6 +396,7 @@ public class WebQProxyDelegation {
      * @throws URISyntaxException           xmlUri or xsltUri is incorrect
      * @throws FileNotAvailableException    xml or xslt file is not available
      * @throws TransformerException         error when applying xslt transformation on xml
+     * @throws ProxyForbiddenException      xmlUri or xsltUri is not on the proxy allow-list
      */
     @RequestMapping(value = "/proxyXmlWithConversion", method = RequestMethod.GET, produces = "text/html;charset=utf-8")
     @ResponseBody
@@ -367,15 +408,18 @@ public class WebQProxyDelegation {
 
         byte[] xml = null;
 
-        UserFile file = userFileHelper.getUserFile(fileId, request);
+        UserFile file = fileId == null ? null : userFileHelper.getUserFile(fileId, request);
+        // validate both URIs before anything is fetched
+        URI xmlTarget = proxyUriValidator.validate(xmlUri, file);
+        URI xsltTarget = proxyUriValidator.validate(xsltUri, file);
 
         if (file != null && ProxyDelegationHelper
                 .isCompanyIdParameterValidForBdrEnvelope(request.getRequestURI(), file.getEnvelope())) {
-            xml = restProxyGetWithAuth(xmlUri, fileId, request).getBytes("UTF-8");
+            xml = getWithAuth(xmlUri, fileId, request).getBody().getBytes("UTF-8");
         } else {
-            xml = new RestTemplate().getForObject(new URI(xmlUri), byte[].class);
+            xml = fetch(xmlTarget, null, file, byte[].class).getBody();
         }
-        byte[] xslt = new RestTemplate().getForObject(new URI(xsltUri), byte[].class);
+        byte[] xslt = fetch(xsltTarget, null, file, byte[].class).getBody();
         Source xslSource = new StreamSource(new ByteArrayInputStream(xslt));
         ByteArrayOutputStream xmlResultOutputStream = new ByteArrayOutputStream();
 
@@ -392,7 +436,7 @@ public class WebQProxyDelegation {
             }
             transformer.transform(new StreamSource(new ByteArrayInputStream(xml)), new StreamResult(xmlResultOutputStream));
         } catch (TransformerException e1) {
-            LOGGER.error("Unable to transform xml uri=" + xmlUri + " with stylesheet=" + xsltUri);
+            LOGGER.error("Unable to transform xml uri=" + forLog(xmlUri) + " with stylesheet=" + forLog(xsltUri));
             e1.printStackTrace();
             throw e1;
         }
@@ -404,11 +448,78 @@ public class WebQProxyDelegation {
             result = xmlResultOutputStream.toByteArray();
             response.setContentType(String.valueOf(MediaType.APPLICATION_XML));
         }
-        LOGGER.info("Converted xml uri=" + xmlUri + " with stylesheet=" + xsltUri);
+        // The result is generated from remote XML/XSLT, so never let a browser execute or load anything from it.
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Content-Security-Policy", PROXY_CONTENT_SECURITY_POLICY);
+        LOGGER.info("Converted xml uri=" + forLog(xmlUri) + " with stylesheet=" + forLog(xsltUri));
         response.setCharacterEncoding("utf-8");
         return result;
 
     } // end of method proxyXmlWithConversion
+
+    /**
+     * GETs the target and follows redirects only when every hop passes the allow-list. Credentials in {@code headers}
+     * are sent to the first (already validated) target only and are never forwarded to a redirect target.
+     *
+     * @param target  validated target URI
+     * @param headers optional request headers (e.g. authorization) for the first request
+     * @param file    user file the request is made for (may be null)
+     * @param type    response body type
+     * @param <T>     response body type
+     * @return final non-redirect response
+     */
+    private <T> ResponseEntity<T> fetch(URI target, HttpHeaders headers, UserFile file, Class<T> type) {
+        URI current = target;
+        HttpHeaders requestHeaders = headers == null ? new HttpHeaders() : headers;
+        for (int hop = 0; ; hop++) {
+            ResponseEntity<T> response = restTemplate.exchange(current, HttpMethod.GET,
+                    new HttpEntity<Object>(requestHeaders), type);
+            if (!response.getStatusCode().is3xxRedirection()) {
+                return response;
+            }
+            URI location = response.getHeaders().getLocation();
+            if (location == null || hop >= MAX_REDIRECTS) {
+                throw new ProxyUpstreamException();
+            }
+            // throws ProxyForbiddenException if the redirect leads outside of the allow-list
+            current = proxyUriValidator.validate(current.resolve(location).toString(), file);
+            requestHeaders = new HttpHeaders();
+        }
+    }
+
+    /**
+     * Builds the response sent to the browser for proxied content. Whatever the remote host declared, the body is served as
+     * {@code text/plain}, so it can never be interpreted as HTML/XML/SVG by the browser, which together with
+     * {@code nosniff} and a script-blocking CSP neutralises any markup coming from the remote host.
+     *
+     * @param upstream response received from the remote host
+     * @return safe response
+     */
+    private ResponseEntity<String> safeResponse(ResponseEntity<String> upstream) {
+        if (!upstream.getStatusCode().is2xxSuccessful()) {
+            // redirects are handled in fetch(), anything else that is not a success is not passed through
+            throw new ProxyUpstreamException();
+        }
+        return safeResponse(upstream.getBody());
+    }
+
+    private ResponseEntity<String> safeResponse(String body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(new MediaType("text", "plain", StandardCharsets.UTF_8));
+        headers.add("X-Content-Type-Options", "nosniff");
+        headers.add("Content-Security-Policy", PROXY_CONTENT_SECURITY_POLICY);
+        return new ResponseEntity<String>(body, headers, HttpStatus.OK);
+    }
+
+    /**
+     * Removes line breaks and other control characters from user supplied values written to the log (log forging).
+     *
+     * @param value user supplied value
+     * @return value that is safe to log
+     */
+    private static String forLog(String value) {
+        return value == null ? null : value.replaceAll("[\\p{Cntrl}]", "_");
+    }
 
     /**
      * Create HttpHeader with basic authentication info.

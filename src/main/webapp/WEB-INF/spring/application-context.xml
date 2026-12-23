@@ -142,7 +142,12 @@
         <property name="initialPassword" value="${initial.admin.password}"/>
     </bean>
 
+    <!-- Used by the proxy endpoints (WebQProxyDelegation). Never follows redirects on its own: every hop is validated
+         against the proxy allow-list by the controller. -->
     <bean id="restTemplate" class="org.springframework.web.client.RestTemplate" primary="false">
+        <property name="requestFactory">
+            <bean class="eionet.webq.web.controller.util.NoRedirectClientHttpRequestFactory"/>
+        </property>
         <property name="messageConverters">
             <list>
                 <bean class="org.springframework.http.converter.ByteArrayHttpMessageConverter">
