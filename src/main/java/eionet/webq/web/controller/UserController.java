@@ -28,6 +28,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -84,7 +85,7 @@ public class UserController {
      * @param model model
      * @return view name
      */
-    @RequestMapping("/add")
+    @PostMapping("/add")
     public String addUser(@RequestParam String userName, @RequestParam UserRole role, Model model) {  
         if( userName.trim().equals("") ){
             model.addAttribute("message", "User's username cannot be empty");
@@ -130,7 +131,7 @@ public class UserController {
      * @param model
      * @return view name
      */
-    @RequestMapping("/edit")
+    @PostMapping("/edit")
     public String editUser(@RequestParam String userName, @RequestParam UserRole role, Model model) {    
         User user = new User(userName, "", Arrays.asList(new SimpleGrantedAuthority(role.name())));
         userManagementService.updateUser(user);
@@ -144,7 +145,7 @@ public class UserController {
      * @param model
      * @return view name
      */
-    @RequestMapping("/delete")
+    @PostMapping("/delete")
     public String deleteUser(@RequestParam String userName, Model model) {
         if (!userManagementService.userExists(userName)){
             model.addAttribute("message", "User " + userName + " was not deleted, because it does not exist ");

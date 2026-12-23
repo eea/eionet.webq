@@ -136,6 +136,13 @@
         <property name="changeLog" value="classpath:eionet/webq/dao/changelog.xml" />
     </bean>
 
+    <!-- File uploads. Declared here (root context) and not in servlet-context.xml because it is used both by the
+         DispatcherServlet and by the multipartFilter in web.xml. -->
+    <bean id="multipartResolver" class="org.springframework.web.multipart.commons.CommonsMultipartResolver">
+        <!--allow 30 megabytes-->
+        <property name="maxUploadSize" value="31457280"/>
+    </bean>
+
     <bean id="initialUser" class="eionet.webq.service.InitialUser" init-method="createUser">
         <property name="userManagementService" ref="userService"/>
         <property name="initialUsername" value="${initial.admin.username}"/>

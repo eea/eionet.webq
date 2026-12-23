@@ -102,7 +102,7 @@ public class ProjectsControllerIntegrationTest extends AbstractProjectsControlle
         addNewProject(projectId, "project");
         assertThat(getAllProjectEntries().size(), equalTo(1));
 
-        request(get("/projects/remove?projectId=" + projectId));
+        request(post("/projects/remove?projectId=" + projectId));
         assertThat(getAllProjectEntries().size(), equalTo(0));
     }
 
@@ -206,7 +206,7 @@ public class ProjectsControllerIntegrationTest extends AbstractProjectsControlle
         uploadFilesForDefaultProject(1);
         ProjectFile projectFile = theOnlyOneUploadedFile();
 
-        request(get("/projects/" + DEFAULT_PROJECT_ID + "/webform/remove").param("fileId", valueOf(projectFile.getId())));
+        request(post("/projects/" + DEFAULT_PROJECT_ID + "/webform/remove").param("fileId", valueOf(projectFile.getId())));
 
         assertThat(allFilesForDefaultProject().size(), equalTo(0));
     }

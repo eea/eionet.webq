@@ -150,7 +150,7 @@ public class ProjectsController {
      * @param model     model attributes holder
      * @return view name
      */
-    @RequestMapping(value = "/remove")
+    @RequestMapping(value = "/remove", method = RequestMethod.POST)
     public String removeProject(@RequestParam String projectId, Model model) {
         projectService.remove(projectId);
         return allProjects(model);
@@ -220,7 +220,7 @@ public class ProjectsController {
      * @param principal     user principal
      * @return view name
      */
-    @RequestMapping(value = "/{projectId}/import")
+    @RequestMapping(value = "/{projectId}/import", method = RequestMethod.POST)
     public String importProjectArchive(@PathVariable String projectId, @Valid @ModelAttribute HttpFileInfo archiveFile,
                                        BindingResult bindingResult, Model model, Principal principal) {
         if (principal == null) {
@@ -264,7 +264,7 @@ public class ProjectsController {
      * @param principal       user principal
      * @return view name
      */
-    @RequestMapping(value = "/{projectFolderId}/webform/save")
+    @RequestMapping(value = "/{projectFolderId}/webform/save", method = RequestMethod.POST)
     public String newWebForm(@PathVariable String projectFolderId, @Valid @ModelAttribute ProjectFile projectFile,
                              BindingResult bindingResult, Model model, Principal principal) {
         if (principal == null) {
@@ -326,7 +326,7 @@ public class ProjectsController {
      * @param model           model attribute holder
      * @return view name
      */
-    @RequestMapping(value = "/{projectFolderId}/webform/remove")
+    @RequestMapping(value = "/{projectFolderId}/webform/remove", method = RequestMethod.POST)
     public String removeWebForm(@PathVariable String projectFolderId, @RequestParam int[] fileId, Model model) {
         ProjectEntry project = projectService.getByProjectId(projectFolderId);
         projectFileService.remove(project, fileId);

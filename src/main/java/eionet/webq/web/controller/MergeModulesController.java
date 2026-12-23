@@ -138,7 +138,7 @@ public class MergeModulesController {
      * @param model model
      * @return view name
      */
-    @RequestMapping("/modules/remove")
+    @RequestMapping(value = "/modules/remove", method = RequestMethod.POST)
     public String remove(@RequestParam(required = false) int[] modulesToRemove, Model model) {
         if (modulesToRemove != null) {
             mergeModulesStorage.remove(modulesToRemove);

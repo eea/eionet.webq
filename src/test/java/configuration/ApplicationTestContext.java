@@ -28,7 +28,6 @@ import org.springframework.context.annotation.ImportResource;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Primary;
 import org.springframework.web.client.RestOperations;
-import org.springframework.web.multipart.commons.CommonsMultipartResolver;
 import util.CacheCleaner;
 
 @Configuration
@@ -46,11 +45,6 @@ public class ApplicationTestContext {
     @Bean
     public XmlRpcClient xmlRpcClient() {
         return Mockito.mock(XmlRpcClient.class);
-    }
-
-    @Bean
-    public CommonsMultipartResolver multipartResolver() {
-        return new CommonsMultipartResolver();
     }
 
     @Bean
